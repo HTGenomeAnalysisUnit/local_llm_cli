@@ -21,6 +21,7 @@ class OpenAIBackend(LLMBackend):
         self.model = model
         self._concurrency = concurrency
         self._client = AsyncOpenAI(base_url=base_url, api_key=api_key)
+        self._closed = False
 
     def _build_messages(
         self, prompt: str, system_prompt: str | None
@@ -90,6 +91,10 @@ class OpenAIBackend(LLMBackend):
                 return_exceptions=True,
             )
 
+        # Close the client while the event loop is still running
+        await self._client.close()
+        self._closed = True
+
         return [r if isinstance(r, str) else str(r) for r in results]
 
     def generate_batch(
@@ -121,11 +126,6 @@ class OpenAIBackend(LLMBackend):
         )
 
     def close(self) -> None:
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
-        if loop and loop.is_running():
-            loop.create_task(self._client.close())
-        else:
-            asyncio.run(self._client.close())
+        # Client is closed inside _agenerate_batch while the event loop is
+        # still running.  Nothing left to do here.
+        pass

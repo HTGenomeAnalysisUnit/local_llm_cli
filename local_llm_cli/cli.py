@@ -16,8 +16,10 @@ app = typer.Typer(
 )
 models_app = typer.Typer(help="Manage local and remote LLM models.", no_args_is_help=True)
 config_app = typer.Typer(help="View and update configuration.", no_args_is_help=True)
+knowledge_app = typer.Typer(help="Manage RAG knowledge bases.", no_args_is_help=True)
 app.add_typer(models_app, name="models")
 app.add_typer(config_app, name="config")
+app.add_typer(knowledge_app, name="knowledge")
 
 console = Console()
 
@@ -58,6 +60,9 @@ def query(
     n_ctx: Annotated[int, typer.Option("--n-ctx", help="Context window size")] = 4096,
     concurrency: Annotated[int, typer.Option("--concurrency", help="Parallel requests (cloud/server)")] = 5,
     model_dir: Annotated[Optional[Path], typer.Option("--model-dir", help="Override model directory")] = None,
+    knowledge: Annotated[Optional[str], typer.Option("--knowledge", "-k", help="Knowledge base name for RAG")] = None,
+    knowledge_dir: Annotated[Optional[Path], typer.Option("--knowledge-dir", help="Override knowledge directory")] = None,
+    top_k: Annotated[int, typer.Option("--top-k", help="Number of knowledge chunks to retrieve per query")] = 5,
 ) -> None:
     """Run batch queries against an LLM model."""
     from .batch import process_batch
@@ -82,6 +87,20 @@ def query(
 
     queries = load_queries(input)
     console.print(f"Loaded [bold]{len(queries)}[/bold] queries from {input}")
+
+    # RAG: augment queries with knowledge context
+    if knowledge is not None:
+        from .knowledge import KnowledgeRetriever
+
+        kb_dir = knowledge_dir if knowledge_dir is not None else cfg.knowledge_dir
+        retriever = KnowledgeRetriever(knowledge, kb_dir, top_k=top_k)
+        console.print(
+            f"Using knowledge base [bold]{knowledge}[/bold] (top-{top_k} chunks per query)"
+        )
+        queries = [
+            (qid, retriever.augment_prompt(q))
+            for qid, q in queries
+        ]
 
     # Build backend
     llm_backend = _build_backend(
@@ -194,11 +213,12 @@ def models_list(
 def models_search(
     query: Annotated[str, typer.Argument(help="Search query")],
     limit: Annotated[int, typer.Option("--limit", "-n", help="Max results")] = 10,
+    all_formats: Annotated[bool, typer.Option("--all", help="Show all models, not just GGUF")] = False,
 ) -> None:
     """Search HuggingFace for GGUF models."""
     from .models import search_remote_models
 
-    search_remote_models(query, limit=limit)
+    search_remote_models(query, limit=limit, gguf_only=not all_formats)
 
 
 @models_app.command("download")
@@ -286,3 +306,64 @@ def config_set(
     new_cfg = Config(**data)
     save_config(new_cfg)
     console.print(f"[green]{key} = {data[key]}[/green]")
+
+
+# ---------------------------------------------------------------------------
+# knowledge subcommands
+# ---------------------------------------------------------------------------
+@knowledge_app.command("create")
+def knowledge_create(
+    name: Annotated[str, typer.Argument(help="Name for the knowledge base")],
+    input: Annotated[Path, typer.Option("--input", "-i", help="Source file (.obo, .tsv, .txt, .json)")],
+    embed_model: Annotated[str, typer.Option("--embed-model", help="Sentence-transformers model")] = "all-MiniLM-L6-v2",
+    knowledge_dir: Annotated[Optional[Path], typer.Option("--knowledge-dir", help="Override knowledge directory")] = None,
+) -> None:
+    """Create a knowledge base from a source file for RAG."""
+    from .knowledge import create_knowledge_base
+
+    cfg = load_config()
+    kb_dir = knowledge_dir if knowledge_dir is not None else cfg.knowledge_dir
+
+    if not input.exists():
+        console.print(f"[red]Source file not found: {input}[/red]")
+        raise typer.Exit(1)
+
+    create_knowledge_base(name, input, kb_dir, embed_model=embed_model)
+
+
+@knowledge_app.command("list")
+def knowledge_list(
+    knowledge_dir: Annotated[Optional[Path], typer.Option("--knowledge-dir", help="Override knowledge directory")] = None,
+) -> None:
+    """List available knowledge bases."""
+    from .knowledge import list_knowledge_bases
+
+    cfg = load_config()
+    kb_dir = knowledge_dir if knowledge_dir is not None else cfg.knowledge_dir
+    list_knowledge_bases(kb_dir)
+
+
+@knowledge_app.command("info")
+def knowledge_info(
+    name: Annotated[str, typer.Argument(help="Knowledge base name")],
+    knowledge_dir: Annotated[Optional[Path], typer.Option("--knowledge-dir", help="Override knowledge directory")] = None,
+) -> None:
+    """Show details about a knowledge base."""
+    from .knowledge import info_knowledge_base
+
+    cfg = load_config()
+    kb_dir = knowledge_dir if knowledge_dir is not None else cfg.knowledge_dir
+    info_knowledge_base(name, kb_dir)
+
+
+@knowledge_app.command("remove")
+def knowledge_remove(
+    name: Annotated[str, typer.Argument(help="Knowledge base name to remove")],
+    knowledge_dir: Annotated[Optional[Path], typer.Option("--knowledge-dir", help="Override knowledge directory")] = None,
+) -> None:
+    """Remove a knowledge base."""
+    from .knowledge import remove_knowledge_base
+
+    cfg = load_config()
+    kb_dir = knowledge_dir if knowledge_dir is not None else cfg.knowledge_dir
+    remove_knowledge_base(name, kb_dir)

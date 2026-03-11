@@ -52,13 +52,18 @@ def print_local_models(model_dir: Path) -> None:
     console.print(table)
 
 
-def search_remote_models(query: str, limit: int = 10) -> None:
+def search_remote_models(query: str, limit: int = 10, *, gguf_only: bool = True) -> None:
     from huggingface_hub import HfApi
 
     api = HfApi()
-    models = api.list_models(search=query, sort="downloads", direction=-1, limit=limit)
+    kwargs: dict = dict(search=query, sort="downloads", limit=limit)
+    if gguf_only:
+        kwargs["filter"] = "gguf"
 
-    table = Table(title=f"HuggingFace Models matching '{query}'")
+    models = api.list_models(**kwargs)
+
+    title_suffix = " (GGUF only)" if gguf_only else " (all formats)"
+    table = Table(title=f"HuggingFace Models matching '{query}'{title_suffix}")
     table.add_column("Repository", style="cyan")
     table.add_column("Downloads", justify="right", style="green")
     table.add_column("Tags", style="dim")
@@ -71,6 +76,8 @@ def search_remote_models(query: str, limit: int = 10) -> None:
 
     if count == 0:
         console.print(f"[yellow]No models found for '{query}'[/yellow]")
+        if gguf_only:
+            console.print("[dim]Tip: use --all to search across all model formats[/dim]")
     else:
         console.print(table)
 
@@ -103,7 +110,14 @@ def download_model(
     if filename is None:
         gguf_files = list_repo_gguf_files(repo_id)
         if not gguf_files:
-            raise FileNotFoundError(f"No .gguf files found in {repo_id}")
+            console.print(f"[red]No .gguf files found in {repo_id}[/red]")
+            console.print(
+                "[yellow]This repo likely uses safetensors/transformers format.\n"
+                "GGUF quantized versions are usually published by community quantizers.\n"
+                "Try searching for a GGUF version:[/yellow]\n"
+                f"  llm-cli models search \"{repo_id.split('/')[-1]} GGUF\""
+            )
+            return model_dir  # early return, nothing downloaded
         if len(gguf_files) == 1:
             filename = str(gguf_files[0]["filename"])
         else:

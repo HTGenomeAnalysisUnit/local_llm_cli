@@ -42,7 +42,6 @@ class LocalServerBackend(LLMBackend):
             "--n_gpu_layers", str(n_gpu_layers),
             "--n_batch", str(n_batch),
             "--n_ctx", str(n_ctx),
-            "--n_parallel", str(concurrency),
             "--host", "127.0.0.1",
             "--port", str(self._port),
         ]
@@ -52,7 +51,7 @@ class LocalServerBackend(LLMBackend):
         self._process = subprocess.Popen(
             cmd,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
         )
 
         self._wait_for_server(startup_timeout)
@@ -65,13 +64,18 @@ class LocalServerBackend(LLMBackend):
         )
 
     def _wait_for_server(self, timeout: float) -> None:
-        url = f"http://127.0.0.1:{self._port}/health"
+        # llama_cpp.server exposes /v1/models but no /health endpoint
+        url = f"http://127.0.0.1:{self._port}/v1/models"
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self._process.poll() is not None:
-                raise RuntimeError(
-                    f"llama.cpp server process exited with code {self._process.returncode}"
-                )
+                stderr = ""
+                if self._process.stderr:
+                    stderr = self._process.stderr.read().decode(errors="replace")
+                msg = f"llama.cpp server process exited with code {self._process.returncode}"
+                if stderr:
+                    msg += f"\n--- server stderr ---\n{stderr.strip()}"
+                raise RuntimeError(msg)
             try:
                 resp = httpx.get(url, timeout=2.0)
                 if resp.status_code == 200:

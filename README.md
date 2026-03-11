@@ -11,6 +11,20 @@ uv sync
 # The CUDA-accelerated llama-cpp-python wheel is automatically selected via pyproject.toml
 ```
 
+### Building with CUDA on older systems (e.g. RHEL 8)
+
+If the pre-built CUDA wheels fail with glibc errors, build from source:
+
+```bash
+# Load CUDA toolkit module (adjust for your HPC)
+module load cuda/12.4.1
+
+# Build llama-cpp-python from source with CUDA
+CC=gcc CXX=g++ CMAKE_ARGS="-DGGML_CUDA=on" \
+  uv pip install --reinstall --no-binary llama-cpp-python \
+  --index-strategy unsafe-best-match 'llama-cpp-python>=0.3.0'
+```
+
 ## Quick Start
 
 ```bash
@@ -133,6 +147,7 @@ uv run llm-cli config set n_ctx 8192
 | Key | Default | Description |
 |---|---|---|
 | `model_dir` | `~/.local/share/local-llm-cli/models` | Local model storage (also overridable with `--model-dir`) |
+| `knowledge_dir` | `~/.local/share/local-llm-cli/knowledge` | Knowledge base storage (also overridable with `--knowledge-dir`) |
 | `default_model` | *(not set)* | Default model name |
 | `default_backend` | `local` | `local` / `local-server` / `openai` |
 | `openai_base_url` | *(not set)* | OpenAI API base URL |
@@ -160,6 +175,77 @@ uv run llm-cli models download "bartowski/Llama-3.2-1B-Instruct-GGUF" --model-di
 uv run llm-cli query -i queries.json -m my-model --model-dir /data/shared_models
 ```
 
+## Knowledge Bases (RAG)
+
+You can augment queries with knowledge from local files (ontologies, reference data, etc.) using Retrieval-Augmented Generation.
+This requires the `knowledge` dependency group:
+
+```bash
+uv sync --group knowledge
+```
+
+### Supported source formats
+
+| Format | Extension | How it's chunked |
+|---|---|---|
+| OBO ontology | `.obo` | One chunk per `[Term]` stanza |
+| TSV | `.tsv` | One chunk per row (header labels included) |
+| JSON dict | `.json` | One chunk per key-value pair |
+| JSON list | `.json` | One chunk per list item |
+| Plain text | `.txt` | Overlapping word-based chunks (500 words, 50 overlap) |
+
+### Create a knowledge base
+
+```bash
+# From an OBO ontology file
+uv run llm-cli knowledge create efo_ontology --input efo.obo
+
+# From a TSV reference file
+uv run llm-cli knowledge create gene_annotations --input genes.tsv
+
+# With a custom knowledge directory
+uv run llm-cli knowledge create efo_ontology --input efo.obo --knowledge-dir /data/shared_kb
+```
+
+### Manage knowledge bases
+
+```bash
+# List all knowledge bases
+uv run llm-cli knowledge list
+
+# Show details
+uv run llm-cli knowledge info efo_ontology
+
+# Remove
+uv run llm-cli knowledge remove efo_ontology
+```
+
+### Query with knowledge (RAG)
+
+```bash
+# Use --knowledge to augment each query with relevant context
+uv run llm-cli query \
+  --input queries.json \
+  --output results.json \
+  --model Llama-3.2-3B-Instruct-Q4_K_M \
+  --backend local-server \
+  --knowledge efo_ontology \
+  --top-k 10
+```
+
+For each query, the top-k most relevant chunks from the knowledge base are retrieved and prepended to the prompt as reference data. The model then uses this context to answer.
+
+### Custom knowledge directory
+
+```bash
+# Set permanently in config
+uv run llm-cli config set knowledge_dir /path/to/my/knowledge
+
+# Override per-command
+uv run llm-cli knowledge list --knowledge-dir /data/shared_kb
+uv run llm-cli query -i queries.json -m my-model --knowledge efo_ontology --knowledge-dir /data/shared_kb
+```
+
 ## GPU Optimization
 
 The default settings are tuned for maximum GPU throughput:
@@ -183,6 +269,10 @@ llm-cli models info      Show details about a local model
 llm-cli models remove    Remove a locally downloaded model
 llm-cli config show      Show current configuration
 llm-cli config set       Set a configuration value
+llm-cli knowledge create Create a knowledge base from a source file
+llm-cli knowledge list   List available knowledge bases
+llm-cli knowledge info   Show details about a knowledge base
+llm-cli knowledge remove Remove a knowledge base
 ```
 
 ## Development

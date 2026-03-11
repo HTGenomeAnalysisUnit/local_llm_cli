@@ -16,6 +16,12 @@ dependencies = [
     "rich>=13.0.0",
     "pydantic>=2.0.0",
     "httpx>=0.27.0",
+    # llama.cpp server dependencies (for local-server backend)
+    "uvicorn>=0.22.0",
+    "fastapi>=0.100.0",
+    "pydantic-settings>=2.0.1",
+    "sse-starlette>=1.6.1",
+    "starlette-context>=0.3.6,<0.4",
 ]
 
 [project.scripts]
@@ -26,10 +32,18 @@ dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
 ]
+knowledge = [
+    "sentence-transformers>=2.2.0",
+]
 
 [[tool.uv.index]]
 name = "llama-cpp-python-cuda"
 url = "https://abetlen.github.io/llama-cpp-python/whl/cu124"
 
-[tool.uv.sources]
-llama-cpp-python = { index = "llama-cpp-python-cuda" }
+# To use pre-built CUDA wheels (requires glibc >=2.29), uncomment:
+# [tool.uv.sources]
+# llama-cpp-python = { index = "llama-cpp-python-cuda" }
+
+# For older glibc systems (e.g. RHEL 8), build from source with CUDA.
+# Set this env var before `uv sync`:
+#   export CMAKE_ARGS="-DGGML_CUDA=on"

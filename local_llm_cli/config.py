@@ -9,10 +9,12 @@ from pydantic import BaseModel, Field
 CONFIG_DIR = Path.home() / ".config" / "local-llm-cli"
 CONFIG_PATH = CONFIG_DIR / "config.toml"
 DEFAULT_MODEL_DIR = Path.home() / ".local" / "share" / "local-llm-cli" / "models"
+DEFAULT_KNOWLEDGE_DIR = Path.home() / ".local" / "share" / "local-llm-cli" / "knowledge"
 
 
 class Config(BaseModel):
     model_dir: Path = Field(default=DEFAULT_MODEL_DIR)
+    knowledge_dir: Path = Field(default=DEFAULT_KNOWLEDGE_DIR)
     default_model: Optional[str] = None
     default_backend: Literal["local", "local-server", "openai"] = "local"
 
