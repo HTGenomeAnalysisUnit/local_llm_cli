@@ -60,7 +60,8 @@ def query(
     n_ctx: Annotated[int, typer.Option("--n-ctx", help="Context window size")] = 4096,
     concurrency: Annotated[int, typer.Option("--concurrency", help="Parallel requests (cloud/server)")] = 5,
     model_dir: Annotated[Optional[Path], typer.Option("--model-dir", help="Override model directory")] = None,
-    knowledge: Annotated[Optional[str], typer.Option("--knowledge", "-k", help="Knowledge base name for RAG")] = None,
+    knowledge: Annotated[Optional[list[str]], typer.Option("--knowledge", "-k", help="Knowledge base name(s) for RAG (repeat for parallel multi-KB)")] = None,
+    knowledge_chain: Annotated[Optional[list[str]], typer.Option("--knowledge-chain", help="Knowledge bases queried sequentially (repeat, order matters)")] = None,
     knowledge_dir: Annotated[Optional[Path], typer.Option("--knowledge-dir", help="Override knowledge directory")] = None,
     top_k: Annotated[int, typer.Option("--top-k", help="Number of knowledge chunks to retrieve per query")] = 5,
 ) -> None:
@@ -89,13 +90,42 @@ def query(
     console.print(f"Loaded [bold]{len(queries)}[/bold] queries from {input}")
 
     # RAG: augment queries with knowledge context
+    if knowledge and knowledge_chain:
+        console.print("[red]Cannot use --knowledge and --knowledge-chain together.[/red]")
+        raise typer.Exit(1)
+
     if knowledge is not None:
-        from .knowledge import KnowledgeRetriever
+        kb_dir = knowledge_dir if knowledge_dir is not None else cfg.knowledge_dir
+
+        if len(knowledge) == 1:
+            from .knowledge import KnowledgeRetriever
+
+            retriever = KnowledgeRetriever(knowledge[0], kb_dir, top_k=top_k)
+            console.print(
+                f"Using knowledge base [bold]{knowledge[0]}[/bold] (top-{top_k} chunks per query)"
+            )
+        else:
+            from .knowledge import MultiKnowledgeRetriever
+
+            retriever = MultiKnowledgeRetriever(knowledge, kb_dir, top_k=top_k)
+            names = ", ".join(knowledge)
+            console.print(
+                f"Using knowledge bases [bold]{names}[/bold] in parallel (top-{top_k} chunks per query)"
+            )
+
+        queries = [
+            (qid, retriever.augment_prompt(q))
+            for qid, q in queries
+        ]
+
+    elif knowledge_chain is not None:
+        from .knowledge import ChainedKnowledgeRetriever
 
         kb_dir = knowledge_dir if knowledge_dir is not None else cfg.knowledge_dir
-        retriever = KnowledgeRetriever(knowledge, kb_dir, top_k=top_k)
+        retriever = ChainedKnowledgeRetriever(knowledge_chain, kb_dir, top_k=top_k)
+        chain_str = " → ".join(knowledge_chain)
         console.print(
-            f"Using knowledge base [bold]{knowledge}[/bold] (top-{top_k} chunks per query)"
+            f"Using knowledge chain [bold]{chain_str}[/bold] (top-{top_k} chunks per step)"
         )
         queries = [
             (qid, retriever.augment_prompt(q))
@@ -314,7 +344,7 @@ def config_set(
 @knowledge_app.command("create")
 def knowledge_create(
     name: Annotated[str, typer.Argument(help="Name for the knowledge base")],
-    input: Annotated[Path, typer.Option("--input", "-i", help="Source file (.obo, .tsv, .txt, .json)")],
+    input: Annotated[Path, typer.Option("--input", "-i", help="Source file (.obo, .tsv, .txt, .json, .md, .pdf, .html)")],
     embed_model: Annotated[str, typer.Option("--embed-model", help="Sentence-transformers model")] = "all-MiniLM-L6-v2",
     knowledge_dir: Annotated[Optional[Path], typer.Option("--knowledge-dir", help="Override knowledge directory")] = None,
 ) -> None:

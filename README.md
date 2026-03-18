@@ -93,11 +93,11 @@ bio_1	What is DNA?	DNA is a molecule...	Llama-3.2-1B-Instruct-Q4_K_M
 
 ## Backends
 
-| Backend | Flag | Use case | Throughput |
-|---|---|---|---|
-| **local** | `--backend local` | Quick tests, small batches | Sequential, good per-query |
+| Backend          | Flag                     | Use case                         | Throughput                   |
+| ---------------- | ------------------------ | -------------------------------- | ---------------------------- |
+| **local**        | `--backend local`        | Quick tests, small batches       | Sequential, good per-query   |
 | **local-server** | `--backend local-server` | **Large batches (100+ queries)** | Continuous batching, max GPU |
-| **openai** | `--backend openai` | Cloud APIs, remote endpoints | Async parallel |
+| **openai**       | `--backend openai`       | Cloud APIs, remote endpoints     | Async parallel               |
 
 ### Local backend
 Loads the model directly and processes queries sequentially. Good for small batches and testing.
@@ -144,22 +144,22 @@ uv run llm-cli config set n_ctx 8192
 
 ### Available config keys
 
-| Key | Default | Description |
-|---|---|---|
-| `model_dir` | `~/.local/share/local-llm-cli/models` | Local model storage (also overridable with `--model-dir`) |
-| `knowledge_dir` | `~/.local/share/local-llm-cli/knowledge` | Knowledge base storage (also overridable with `--knowledge-dir`) |
-| `default_model` | *(not set)* | Default model name |
-| `default_backend` | `local` | `local` / `local-server` / `openai` |
-| `openai_base_url` | *(not set)* | OpenAI API base URL |
-| `openai_api_key` | *(not set)* | OpenAI API key |
-| `openai_model` | *(not set)* | Model name for OpenAI backend |
-| `default_system_prompt` | *(not set)* | System prompt for all queries |
-| `temperature` | `0.7` | Sampling temperature |
-| `max_tokens` | `512` | Max tokens per response |
-| `n_gpu_layers` | `-1` | GPU layers (-1 = all) |
-| `flash_attn` | `true` | Enable Flash Attention |
-| `n_batch` | `512` | Batch size for prompt eval |
-| `n_ctx` | `4096` | Context window size |
+| Key                     | Default                                  | Description                                                      |
+| ----------------------- | ---------------------------------------- | ---------------------------------------------------------------- |
+| `model_dir`             | `~/.local/share/local-llm-cli/models`    | Local model storage (also overridable with `--model-dir`)        |
+| `knowledge_dir`         | `~/.local/share/local-llm-cli/knowledge` | Knowledge base storage (also overridable with `--knowledge-dir`) |
+| `default_model`         | *(not set)*                              | Default model name                                               |
+| `default_backend`       | `local`                                  | `local` / `local-server` / `openai`                              |
+| `openai_base_url`       | *(not set)*                              | OpenAI API base URL                                              |
+| `openai_api_key`        | *(not set)*                              | OpenAI API key                                                   |
+| `openai_model`          | *(not set)*                              | Model name for OpenAI backend                                    |
+| `default_system_prompt` | *(not set)*                              | System prompt for all queries                                    |
+| `temperature`           | `0.7`                                    | Sampling temperature                                             |
+| `max_tokens`            | `512`                                    | Max tokens per response                                          |
+| `n_gpu_layers`          | `-1`                                     | GPU layers (-1 = all)                                            |
+| `flash_attn`            | `true`                                   | Enable Flash Attention                                           |
+| `n_batch`               | `512`                                    | Batch size for prompt eval                                       |
+| `n_ctx`                 | `4096`                                   | Context window size                                              |
 
 ## Custom Model Directory
 
@@ -186,13 +186,16 @@ uv sync --group knowledge
 
 ### Supported source formats
 
-| Format | Extension | How it's chunked |
-|---|---|---|
-| OBO ontology | `.obo` | One chunk per `[Term]` stanza |
-| TSV | `.tsv` | One chunk per row (header labels included) |
-| JSON dict | `.json` | One chunk per key-value pair |
-| JSON list | `.json` | One chunk per list item |
-| Plain text | `.txt` | Overlapping word-based chunks (500 words, 50 overlap) |
+| Format       | Extension       | How it's chunked                                                           |
+| ------------ | --------------- | -------------------------------------------------------------------------- |
+| OBO ontology | `.obo`          | One chunk per `[Term]` stanza                                              |
+| TSV          | `.tsv`          | One chunk per row (header labels included)                                 |
+| JSON dict    | `.json`         | One chunk per key-value pair                                               |
+| JSON list    | `.json`         | One chunk per list item                                                    |
+| Plain text   | `.txt`          | Overlapping word-based chunks (500 words, 50 overlap)                      |
+| Markdown     | `.md`           | Overlapping word-based chunks (500 words, 50 overlap)                      |
+| PDF          | `.pdf`          | Text extracted per page, then overlapping word-based chunks                |
+| HTML         | `.html`, `.htm` | Visible text extracted (tags stripped), then overlapping word-based chunks |
 
 ### Create a knowledge base
 
@@ -234,6 +237,53 @@ uv run llm-cli query \
 ```
 
 For each query, the top-k most relevant chunks from the knowledge base are retrieved and prepended to the prompt as reference data. The model then uses this context to answer.
+
+### Parallel multi-knowledge (independent KBs)
+
+When your knowledge bases contain independent information and any chunk from any KB may be relevant, use `--knowledge` multiple times. Results from all KBs are merged and re-ranked by similarity score:
+
+```bash
+uv run llm-cli query \
+  --input queries.json \
+  --output results.json \
+  --model Llama-3.2-3B-Instruct-Q4_K_M \
+  --backend local-server \
+  --knowledge efo_ontology \
+  --knowledge mondo_ontology \
+  --top-k 10
+```
+
+### Chained multi-knowledge (two-hop lookup)
+
+When you need information from one KB to make sense of another (e.g., look up a trait code in a table, then match the description against an ontology), use `--knowledge-chain`. KBs are queried sequentially — the retrieved text from KB[N] becomes the query for KB[N+1]:
+
+```bash
+# Trait code → trait description (from traits KB) → ontology term (from efo KB)
+uv run llm-cli query \
+  --input queries.json \
+  --output results.json \
+  --model Llama-3.2-3B-Instruct-Q4_K_M \
+  --backend local-server \
+  --knowledge-chain traits \
+  --knowledge-chain efo_ontology \
+  --top-k 5
+```
+
+The augmented prompt shows labeled sections so the model can reason about the chain:
+
+```
+--- Reference data from traits ---
+T001 | description: high blood pressure
+--- Reference data from efo_ontology ---
+ID: EFO:0000537
+Name: hypertension
+Definition: "Elevated blood pressure" ...
+--- End reference data ---
+
+Find the best ontology term for trait code T001
+```
+
+> **Note**: `--knowledge` and `--knowledge-chain` are mutually exclusive.
 
 ### Custom knowledge directory
 

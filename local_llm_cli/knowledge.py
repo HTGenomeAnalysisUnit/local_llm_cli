@@ -114,20 +114,68 @@ def _parse_tsv(path: Path) -> list[dict[str, str]]:
     return chunks
 
 
-def _parse_txt(path: Path, chunk_size: int = 500, overlap: int = 50) -> list[dict[str, str]]:
-    """Split plain text into overlapping word-based chunks."""
-    content = path.read_text()
-    words = content.split()
+def _chunk_text(
+    text: str,
+    chunk_size: int = 500,
+    overlap: int = 50,
+    id_prefix: str = "chunk",
+) -> list[dict[str, str]]:
+    """Split text into overlapping word-based chunks."""
+    words = text.split()
     chunks: list[dict[str, str]] = []
     start = 0
     idx = 0
     while start < len(words):
         end = min(start + chunk_size, len(words))
-        text = " ".join(words[start:end])
-        chunks.append({"chunk_id": f"chunk_{idx}", "text": text})
+        chunk_text = " ".join(words[start:end])
+        chunks.append({"chunk_id": f"{id_prefix}_{idx}", "text": chunk_text})
         start += chunk_size - overlap
         idx += 1
     return chunks
+
+
+def _parse_txt(path: Path, chunk_size: int = 500, overlap: int = 50) -> list[dict[str, str]]:
+    """Split plain text into overlapping word-based chunks."""
+    content = path.read_text()
+    return _chunk_text(content, chunk_size, overlap)
+
+
+def _parse_pdf(path: Path, chunk_size: int = 500, overlap: int = 50) -> list[dict[str, str]]:
+    """Extract text from PDF pages and split into overlapping chunks."""
+    try:
+        import pymupdf
+    except ImportError:
+        raise ImportError(
+            "pymupdf is required for PDF knowledge ingestion.\n"
+            "Install with: uv sync --group knowledge"
+        )
+    chunks: list[dict[str, str]] = []
+    with pymupdf.open(path) as doc:
+        for page_idx, page in enumerate(doc):
+            page_text = page.get_text()
+            if not page_text.strip():
+                continue
+            page_chunks = _chunk_text(
+                page_text, chunk_size, overlap,
+                id_prefix=f"page_{page_idx}_chunk",
+            )
+            chunks.extend(page_chunks)
+    return chunks
+
+
+def _parse_html(path: Path, chunk_size: int = 500, overlap: int = 50) -> list[dict[str, str]]:
+    """Extract visible text from HTML and split into overlapping chunks."""
+    try:
+        from bs4 import BeautifulSoup
+    except ImportError:
+        raise ImportError(
+            "beautifulsoup4 is required for HTML knowledge ingestion.\n"
+            "Install with: uv sync --group knowledge"
+        )
+    html = path.read_text()
+    soup = BeautifulSoup(html, "html.parser")
+    text = soup.get_text(separator="\n")
+    return _chunk_text(text, chunk_size, overlap)
 
 
 def parse_file(path: Path) -> list[dict[str, str]]:
@@ -139,6 +187,10 @@ def parse_file(path: Path) -> list[dict[str, str]]:
         return _parse_tsv(path)
     elif suffix in (".txt", ".csv", ".md"):
         return _parse_txt(path)
+    elif suffix == ".pdf":
+        return _parse_pdf(path)
+    elif suffix in (".html", ".htm"):
+        return _parse_html(path)
     elif suffix == ".json":
         with open(path) as f:
             data = json.load(f)
@@ -327,21 +379,22 @@ class KnowledgeRetriever:
         norms = np.where(norms == 0, 1, norms)
         self._normed = self._embeddings / norms
 
-    def retrieve(self, query: str) -> list[dict[str, str]]:
-        """Return top-k most relevant chunks for a query."""
+    def retrieve_with_scores(self, query: str) -> list[tuple[float, dict[str, str]]]:
+        """Return top-k chunks with cosine similarity scores."""
         q_emb = self._model.encode([query], convert_to_numpy=True).astype(np.float32)
         q_norm = q_emb / np.linalg.norm(q_emb)
         scores = (self._normed @ q_norm.T).squeeze()
         top_indices = np.argsort(scores)[::-1][: self.top_k]
-        return [self._chunks[i] for i in top_indices]
+        return [(float(scores[i]), self._chunks[i]) for i in top_indices]
+
+    def retrieve(self, query: str) -> list[dict[str, str]]:
+        """Return top-k most relevant chunks for a query."""
+        return [chunk for _, chunk in self.retrieve_with_scores(query)]
 
     def build_context(self, query: str) -> str:
         """Retrieve relevant chunks and format as context block."""
         chunks = self.retrieve(query)
-        context_parts = []
-        for c in chunks:
-            context_parts.append(c["text"])
-        return "\n---\n".join(context_parts)
+        return "\n---\n".join(c["text"] for c in chunks)
 
     def augment_prompt(self, query: str) -> str:
         """Prepend retrieved context to the query."""
@@ -349,5 +402,90 @@ class KnowledgeRetriever:
         return (
             f"Use the following reference information to answer the question.\n\n"
             f"--- Reference data ---\n{context}\n--- End reference data ---\n\n"
+            f"{query}"
+        )
+
+
+class MultiKnowledgeRetriever:
+    """Queries multiple knowledge bases in parallel and merges results by score."""
+
+    def __init__(
+        self,
+        names: list[str],
+        knowledge_dir: Path,
+        *,
+        top_k: int = 5,
+    ) -> None:
+        self.top_k = top_k
+        # Each sub-retriever gets top_k so we have enough candidates to re-rank
+        self._retrievers = [
+            KnowledgeRetriever(n, knowledge_dir, top_k=top_k) for n in names
+        ]
+
+    def retrieve_with_scores(self, query: str) -> list[tuple[float, dict[str, str]]]:
+        """Retrieve from all KBs, merge, and return globally top-k by score."""
+        all_results: list[tuple[float, dict[str, str]]] = []
+        for retriever in self._retrievers:
+            all_results.extend(retriever.retrieve_with_scores(query))
+        all_results.sort(key=lambda x: x[0], reverse=True)
+        return all_results[: self.top_k]
+
+    def retrieve(self, query: str) -> list[dict[str, str]]:
+        return [chunk for _, chunk in self.retrieve_with_scores(query)]
+
+    def build_context(self, query: str) -> str:
+        chunks = self.retrieve(query)
+        return "\n---\n".join(c["text"] for c in chunks)
+
+    def augment_prompt(self, query: str) -> str:
+        context = self.build_context(query)
+        return (
+            f"Use the following reference information to answer the question.\n\n"
+            f"--- Reference data ---\n{context}\n--- End reference data ---\n\n"
+            f"{query}"
+        )
+
+
+class ChainedKnowledgeRetriever:
+    """Queries knowledge bases sequentially — output of KB[N] feeds KB[N+1]."""
+
+    def __init__(
+        self,
+        names: list[str],
+        knowledge_dir: Path,
+        *,
+        top_k: int = 5,
+    ) -> None:
+        self.names = names
+        self.top_k = top_k
+        self._retrievers = [
+            KnowledgeRetriever(n, knowledge_dir, top_k=top_k) for n in names
+        ]
+
+    def retrieve_chain(self, query: str) -> list[tuple[str, list[dict[str, str]]]]:
+        """Return list of (kb_name, chunks) for the full chain."""
+        results: list[tuple[str, list[dict[str, str]]]] = []
+        current_query = query
+        for name, retriever in zip(self.names, self._retrievers):
+            chunks = retriever.retrieve(current_query)
+            results.append((name, chunks))
+            # Use retrieved chunk text as the query for the next KB
+            current_query = " ".join(c["text"] for c in chunks)
+        return results
+
+    def build_context(self, query: str) -> str:
+        chain = self.retrieve_chain(query)
+        sections: list[str] = []
+        for name, chunks in chain:
+            chunk_text = "\n---\n".join(c["text"] for c in chunks)
+            sections.append(f"--- Reference data from {name} ---\n{chunk_text}")
+        sections.append("--- End reference data ---")
+        return "\n\n".join(sections)
+
+    def augment_prompt(self, query: str) -> str:
+        context = self.build_context(query)
+        return (
+            f"Use the following reference information to answer the question.\n\n"
+            f"{context}\n\n"
             f"{query}"
         )
