@@ -96,7 +96,7 @@ def _parse_tsv(path: Path) -> list[dict[str, str]]:
     import csv
 
     chunks: list[dict[str, str]] = []
-    with open(path, newline="") as f:
+    with open(path, newline="", encoding="utf-8", errors="replace") as f:
         reader = csv.reader(f, delimiter="\t")
         header = next(reader, None)
         for row in reader:

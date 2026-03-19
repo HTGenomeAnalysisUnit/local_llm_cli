@@ -28,17 +28,20 @@ CC=gcc CXX=g++ CMAKE_ARGS="-DGGML_CUDA=on" \
 ## Quick Start
 
 ```bash
+# Activate env
+source /ssu/gassu/GAU_tools/local_llm_cli/.venv/bin/activate
+
 # Search for models on HuggingFace
-uv run llm-cli models search "llama gguf"
+llm-cli models search "llama gguf"
 
 # Download a model
-uv run llm-cli models download "bartowski/Llama-3.2-1B-Instruct-GGUF" --filename "Llama-3.2-1B-Instruct-Q4_K_M.gguf"
+llm-cli models download "bartowski/Llama-3.2-1B-Instruct-GGUF" --filename "Llama-3.2-1B-Instruct-Q4_K_M.gguf"
 
 # List local models
-uv run llm-cli models list
+llm-cli models list
 
 # Run batch queries
-uv run llm-cli query --input queries.json --output results.json --model Llama-3.2-1B-Instruct-Q4_K_M
+llm-cli query --input queries.json --output results.json --model Llama-3.2-1B-Instruct-Q4_K_M
 ```
 
 ## Input Formats
@@ -106,7 +109,7 @@ Loads the model directly and processes queries sequentially. Good for small batc
 Auto-starts a `llama.cpp` server with continuous batching enabled, then queries it concurrently via the OpenAI-compatible API. This maximizes GPU utilization by sharing KV-cache across parallel requests.
 
 ```bash
-uv run llm-cli query \
+llm-cli query \
   --input queries.json \
   --output results.json \
   --model Llama-3.2-1B-Instruct-Q4_K_M \
@@ -119,12 +122,12 @@ Connects to any OpenAI-compatible endpoint (OpenAI, Azure, Ollama, vLLM, LM Stud
 
 ```bash
 # First configure
-uv run llm-cli config set openai_base_url "https://api.openai.com/v1"
-uv run llm-cli config set openai_api_key "sk-..."
-uv run llm-cli config set openai_model "gpt-4o-mini"
+llm-cli config set openai_base_url "https://api.openai.com/v1"
+llm-cli config set openai_api_key "sk-..."
+llm-cli config set openai_model "gpt-4o-mini"
 
 # Then query
-uv run llm-cli query --input queries.json --output results.json --backend openai --model gpt-4o-mini
+llm-cli query --input queries.json --output results.json --backend openai --model gpt-4o-mini
 ```
 
 ## Configuration
@@ -133,13 +136,13 @@ Configuration is stored in `~/.config/local-llm-cli/config.toml`.
 
 ```bash
 # View current config
-uv run llm-cli config show
+llm-cli config show
 
 # Set defaults
-uv run llm-cli config set default_model "Llama-3.2-1B-Instruct-Q4_K_M"
-uv run llm-cli config set default_backend "local-server"
-uv run llm-cli config set default_system_prompt "You are a helpful assistant."
-uv run llm-cli config set n_ctx 8192
+llm-cli config set default_model "Llama-3.2-1B-Instruct-Q4_K_M"
+llm-cli config set default_backend "local-server"
+llm-cli config set default_system_prompt "You are a helpful assistant."
+llm-cli config set n_ctx 8192
 ```
 
 ### Available config keys
@@ -167,12 +170,12 @@ Models are stored in `~/.local/share/local-llm-cli/models` by default. You can c
 
 ```bash
 # Set permanently in config
-uv run llm-cli config set model_dir /path/to/my/models
+llm-cli config set model_dir /path/to/my/models
 
 # Override per-command with --model-dir
-uv run llm-cli models list --model-dir /data/shared_models
-uv run llm-cli models download "bartowski/Llama-3.2-1B-Instruct-GGUF" --model-dir /data/shared_models
-uv run llm-cli query -i queries.json -m my-model --model-dir /data/shared_models
+llm-cli models list --model-dir /data/shared_models
+llm-cli models download "bartowski/Llama-3.2-1B-Instruct-GGUF" --model-dir /data/shared_models
+llm-cli query -i queries.json -m my-model --model-dir /data/shared_models
 ```
 
 ## Knowledge Bases (RAG)
@@ -201,33 +204,33 @@ uv sync --group knowledge
 
 ```bash
 # From an OBO ontology file
-uv run llm-cli knowledge create efo_ontology --input efo.obo
+llm-cli knowledge create efo_ontology --input efo.obo
 
 # From a TSV reference file
-uv run llm-cli knowledge create gene_annotations --input genes.tsv
+llm-cli knowledge create gene_annotations --input genes.tsv
 
 # With a custom knowledge directory
-uv run llm-cli knowledge create efo_ontology --input efo.obo --knowledge-dir /data/shared_kb
+llm-cli knowledge create efo_ontology --input efo.obo --knowledge-dir /data/shared_kb
 ```
 
 ### Manage knowledge bases
 
 ```bash
 # List all knowledge bases
-uv run llm-cli knowledge list
+llm-cli knowledge list
 
 # Show details
-uv run llm-cli knowledge info efo_ontology
+llm-cli knowledge info efo_ontology
 
 # Remove
-uv run llm-cli knowledge remove efo_ontology
+llm-cli knowledge remove efo_ontology
 ```
 
 ### Query with knowledge (RAG)
 
 ```bash
 # Use --knowledge to augment each query with relevant context
-uv run llm-cli query \
+llm-cli query \
   --input queries.json \
   --output results.json \
   --model Llama-3.2-3B-Instruct-Q4_K_M \
@@ -243,7 +246,7 @@ For each query, the top-k most relevant chunks from the knowledge base are retri
 When your knowledge bases contain independent information and any chunk from any KB may be relevant, use `--knowledge` multiple times. Results from all KBs are merged and re-ranked by similarity score:
 
 ```bash
-uv run llm-cli query \
+llm-cli query \
   --input queries.json \
   --output results.json \
   --model Llama-3.2-3B-Instruct-Q4_K_M \
@@ -259,7 +262,7 @@ When you need information from one KB to make sense of another (e.g., look up a 
 
 ```bash
 # Trait code → trait description (from traits KB) → ontology term (from efo KB)
-uv run llm-cli query \
+llm-cli query \
   --input queries.json \
   --output results.json \
   --model Llama-3.2-3B-Instruct-Q4_K_M \
@@ -289,11 +292,11 @@ Find the best ontology term for trait code T001
 
 ```bash
 # Set permanently in config
-uv run llm-cli config set knowledge_dir /path/to/my/knowledge
+llm-cli config set knowledge_dir /path/to/my/knowledge
 
 # Override per-command
-uv run llm-cli knowledge list --knowledge-dir /data/shared_kb
-uv run llm-cli query -i queries.json -m my-model --knowledge efo_ontology --knowledge-dir /data/shared_kb
+llm-cli knowledge list --knowledge-dir /data/shared_kb
+llm-cli query -i queries.json -m my-model --knowledge efo_ontology --knowledge-dir /data/shared_kb
 ```
 
 ## GPU Optimization
@@ -334,3 +337,9 @@ uv sync --group dev
 # Run tests
 uv run pytest tests/
 ```
+
+## Credits
+
+- Built on top of `llama-cpp-python` for local GGUF inference
+- Uses `uv` for dependency management and CLI entry point
+- Developed by Edoardo Giacopuzzi with contribution from Claude Opus
